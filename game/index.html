@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Golden Boot — Portside Street League</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="pitch" width="1280" height="720" aria-label="Golden Boot soccer game canvas"></canvas>
+  <div id="touch-ui" aria-hidden="true">
+    <div id="stick"><div id="stick-knob"></div></div>
+    <div id="touch-buttons">
+      <button id="btn-pass" type="button">PASS</button>
+      <button id="btn-shoot" type="button">SHOOT</button>
+      <button id="btn-sprint" type="button">SPRINT</button>
+      <button id="btn-tackle" type="button">TACKLE</button>
+    </div>
+  </div>
+  <p id="fallback">Golden Boot needs JavaScript and a canvas. Open this page in a desktop browser to play.</p>
+</main>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

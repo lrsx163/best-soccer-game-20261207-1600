@@ -1,0 +1,88 @@
+/* Golden Boot page shell: full-window stage, canvas letterboxed, touch controls overlaid. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #0b1f16;
+  color: #eef7ef;
+  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
+}
+#stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, rgba(64, 160, 96, 0.35), rgba(11, 31, 22, 0) 60%),
+    linear-gradient(180deg, #0d2a1c 0%, #08170f 100%);
+}
+#pitch {
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  border-radius: 10px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(255, 255, 255, 0.08);
+  touch-action: none;
+  cursor: crosshair;
+}
+#fallback {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 13px;
+  color: rgba(238, 247, 239, 0.65);
+  pointer-events: none;
+}
+#touch-ui {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+body.touch #touch-ui { display: block; }
+#stick {
+  position: absolute;
+  left: 26px;
+  bottom: 26px;
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(10, 30, 20, 0.35);
+  pointer-events: auto;
+  touch-action: none;
+}
+#stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+#touch-buttons {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  display: grid;
+  grid-template-columns: 76px 76px;
+  gap: 10px;
+  pointer-events: auto;
+}
+#touch-buttons button {
+  height: 62px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: rgba(10, 30, 20, 0.5);
+  color: #ffffff;
+  font: 700 13px "Trebuchet MS", system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  touch-action: none;
+}
+#touch-buttons button:active { background: rgba(240, 180, 40, 0.75); color: #1c1400; }
