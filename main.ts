@@ -1,10 +1,12 @@
 // Golden Boot hand-in program (Node 22, standard library only).
 //
 // The entry is the game/ folder beside this file: plain static files a desktop
-// browser plays offline. This program copies game/ and screenshots/ into the
-// output directory (/output in the grader, MAKEFUN_OUTPUT_DIR locally) and
-// writes dossier.json with the vendored make.fun library, so the dossier the
-// judge reads is exactly the one buildDossier produces from those files.
+// browser plays offline — the Cup Edition with its Portside Cup tournament,
+// curved shots, through-balls, live commentary, goal replays and penalty
+// shootouts. This program copies game/ and screenshots/ into the output
+// directory (/output in the grader, MAKEFUN_OUTPUT_DIR locally) and writes
+// dossier.json with the vendored make.fun library, so the dossier the judge
+// reads is exactly the one buildDossier produces from those files.
 //
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
@@ -38,7 +40,7 @@ const caps: DossierCaps = {
 
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('Golden Boot dossier written to ' + join(out, 'dossier.json'));
+  console.log('Golden Boot Cup Edition dossier written to ' + join(out, 'dossier.json'));
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   console.error('main.ts: no dossier.json written: ' + err.message);

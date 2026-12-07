@@ -1,5 +1,6 @@
-// Golden Boot input: keyboard movement, mouse aim, and touch stick plus buttons.
-// The game reads a single control state each frame; edge-triggered presses are queued.
+// Golden Boot input: keyboard movement, mouse aim, curl keys for bent shots,
+// a through-ball key, and touch stick plus buttons. The game reads a single
+// control state each frame; edge-triggered presses are queued.
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -8,6 +9,7 @@ export function createInput(canvas) {
     moveX: 0,
     moveY: 0,
     sprint: false,
+    curve: 0,        // -1 curl left .. 1 curl right, read while charging
     aimX: null,      // canvas-space mouse aim, null when the mouse has not moved
     aimY: null,
     mouseDown: false,
@@ -15,7 +17,7 @@ export function createInput(canvas) {
     stickY: 0,
     stickActive: false,
   };
-  const touchHeld = { pass: false, shoot: false, sprint: false, tackle: false };
+  const touchHeld = { pass: false, shoot: false, sprint: false, tackle: false, through: false };
   const touchPressed = new Set();
 
   function press(code) {
@@ -109,6 +111,7 @@ export function createInput(canvas) {
   const buttonMap = [
     ['btn-pass', 'pass', 'TouchPass'],
     ['btn-shoot', 'shoot', 'TouchShoot'],
+    ['btn-through', 'through', 'TouchThrough'],
     ['btn-sprint', 'sprint', null],
     ['btn-tackle', 'tackle', 'TouchTackle'],
   ];
@@ -168,6 +171,13 @@ export function createInput(canvas) {
       state.moveX = x;
       state.moveY = y;
       state.sprint = held('ShiftLeft', 'ShiftRight', 'KeyK') || touchHeld.sprint;
+      // Curl: J / comma bends left, L / period bends right. On touch, the
+      // stick's sideways lean while SHOOT is held dials the curl in.
+      let curve = 0;
+      if (held('KeyJ', 'Comma')) curve -= 1;
+      if (held('KeyL', 'Period')) curve += 1;
+      if (touchHeld.shoot && state.stickActive) curve = state.stickX;
+      state.curve = Math.max(-1, Math.min(1, curve));
       return state;
     },
     endFrame() {

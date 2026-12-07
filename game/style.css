@@ -71,7 +71,7 @@ body.touch #touch-ui { display: block; }
   right: 22px;
   bottom: 22px;
   display: grid;
-  grid-template-columns: 76px 76px;
+  grid-template-columns: 76px 76px 76px;
   gap: 10px;
   pointer-events: auto;
 }
@@ -81,8 +81,9 @@ body.touch #touch-ui { display: block; }
   border: 2px solid rgba(255, 255, 255, 0.4);
   background: rgba(10, 30, 20, 0.5);
   color: #ffffff;
-  font: 700 13px "Trebuchet MS", system-ui, sans-serif;
-  letter-spacing: 0.06em;
+  font: 700 12px "Trebuchet MS", system-ui, sans-serif;
+  letter-spacing: 0.04em;
   touch-action: none;
 }
 #touch-buttons button:active { background: rgba(240, 180, 40, 0.75); color: #1c1400; }
+#btn-shoot { grid-column: span 2; }

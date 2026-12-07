@@ -1,6 +1,7 @@
-// Golden Boot match world: players, ball physics, possession, shooting and passing,
-// tackles and fouls, goals, throw-ins, corners, goal kicks, free kicks, the clock,
-// team statistics and the Golden Boot star system. Pure simulation, no drawing.
+// Golden Boot match world: players, ball physics with spin and curl, possession,
+// passing and through-balls, tackles and fouls, goals, throw-ins, corners,
+// goal kicks, free kicks, the clock, team statistics, the Golden Boot star
+// system, a momentum meter and replay snapshots. Pure simulation, no drawing.
 
 import { FORMATION, PHYSICS, PITCH, STAR, TEAMS, pitchToWorld } from './config.js';
 import { clamp, dist, makeRng } from './random.js';
@@ -8,8 +9,12 @@ import { decideAiPlayer } from './ai.js';
 
 const GOAL_TOP = 2.4; // crossbar height in metres; higher shots sail over
 
-function makePlayer(teamIndex, index) {
-  const info = TEAMS[teamIndex].players[index];
+function angleDiff(a, b) {
+  return ((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+}
+
+function makePlayer(teamDef, teamIndex, index) {
+  const info = teamDef.players[index];
   return {
     team: teamIndex,
     index,
@@ -43,18 +48,27 @@ function makePlayer(teamIndex, index) {
 
 export function createWorld(seed, options) {
   const rng = makeRng(seed || 7);
-  const difficulty = options.difficulty;
+  const opponent = options.opponent || TEAMS[1];
+  const teams = [TEAMS[0], opponent];
+  const boost = opponent.aiBoost || 1;
+  const difficulty = Object.assign({}, options.difficulty, {
+    aiSpeed: options.difficulty.aiSpeed * boost,
+    aiPress: clamp(options.difficulty.aiPress * boost, 0.2, 1.15),
+    gkReach: options.difficulty.gkReach * (0.9 + boost * 0.1),
+  });
   const halfSeconds = options.halfSeconds;
+  const finalLabel = options.finalLabel || 'win the Portside Street League';
 
   const players = [];
   for (let t = 0; t < 2; t++) {
-    for (let i = 0; i < 5; i++) players.push(makePlayer(t, i));
+    for (let i = 0; i < 5; i++) players.push(makePlayer(teams[t], t, i));
   }
 
   const world = {
     rng,
     difficulty,
     halfSeconds,
+    teams,
     players,
     ball: {
       x: PITCH.length / 2,
@@ -68,6 +82,7 @@ export function createWorld(seed, options) {
       shotBy: null,
       passTarget: null,
       spin: 0,
+      shotSpin: 0,
     },
     phase: 'kickoff',
     phaseT: 1.6,
@@ -75,17 +90,19 @@ export function createWorld(seed, options) {
     clock: 0, // seconds played in this half
     score: [0, 0],
     stats: [
-      { shots: 0, onTarget: 0, passes: 0, tackles: 0, fouls: 0, possession: 0 },
-      { shots: 0, onTarget: 0, passes: 0, tackles: 0, fouls: 0, possession: 0 },
+      { shots: 0, onTarget: 0, passes: 0, through: 0, tackles: 0, fouls: 0, saves: 0, possession: 0 },
+      { shots: 0, onTarget: 0, passes: 0, through: 0, tackles: 0, fouls: 0, saves: 0, possession: 0 },
     ],
     possessionTeam: 0,
     hype: [20, 20],
     surgeT: [0, 0],
+    momentum: 0, // -100 (visitors on top) .. 100 (Portside on top)
     controlled: null,
     charge: 0,
     charging: false,
+    curl: 0, // -1..1 curl dialled in while charging a shot
     restart: null, // { kind, team, x, y, taker }
-    lastGoal: null, // { team, scorer, minute }
+    lastGoal: null, // { team, scorer, minute, curl }
     banner: '',
     bannerT: 0,
     events: [],
@@ -136,6 +153,8 @@ export function createWorld(seed, options) {
     world.ball.vx = 0;
     world.ball.vy = 0;
     world.ball.vz = 0;
+    world.ball.spin = 0;
+    world.ball.shotSpin = 0;
     world.ball.owner = fw;
     world.ball.lastTouch = fw;
     world.ball.shotBy = null;
@@ -185,6 +204,27 @@ export function createWorld(seed, options) {
   }
   world.clockText = clockText;
 
+  function nudgeMomentum(team, amount) {
+    world.momentum = clamp(world.momentum + (team === 0 ? amount : -amount), -100, 100);
+  }
+
+  // A frozen copy of the match for the goal replay: every player's pose and
+  // the ball, so the renderer can play the last seconds back in slow motion.
+  function snapshot() {
+    return {
+      players: players.map((p) => ({
+        x: p.x, y: p.y, vx: p.vx, vy: p.vy, facing: p.facing,
+        runPhase: p.runPhase, slideT: p.slideT, diveT: p.diveT, downT: p.downT,
+        team: p.team, index: p.index, stars: p.stars, number: p.number, role: p.role,
+        name: p.name, stamina: p.stamina,
+      })),
+      ball: { x: world.ball.x, y: world.ball.y, z: world.ball.z, vx: world.ball.vx, vy: world.ball.vy, spin: world.ball.spin },
+      score: [world.score[0], world.score[1]],
+      minute: matchMinute(),
+    };
+  }
+  world.snapshot = snapshot;
+
   // ---- actions -----------------------------------------------------------
 
   function giveBall(player) {
@@ -192,6 +232,8 @@ export function createWorld(seed, options) {
     world.ball.lastTouch = player;
     world.ball.passTarget = null;
     world.ball.shotBy = null;
+    world.ball.spin = 0;
+    world.ball.shotSpin = 0;
     world.ball.vx = 0;
     world.ball.vy = 0;
     world.ball.vz = 0;
@@ -202,7 +244,7 @@ export function createWorld(seed, options) {
     if (player.team === 0) world.controlled = player;
   }
 
-  function kickBall(player, angle, speed, height) {
+  function kickBall(player, angle, speed, height, spin) {
     const b = world.ball;
     b.owner = null;
     b.lastTouch = player;
@@ -210,26 +252,36 @@ export function createWorld(seed, options) {
     b.vy = Math.sin(angle) * speed;
     b.vz = height || 0;
     b.z = Math.max(b.z, 0.01);
-    b.spin = rng.range(-4, 4);
+    b.spin = clamp(spin || 0, -PHYSICS.spinMax, PHYSICS.spinMax);
     player.kickCd = 0.35;
     player.facing = angle;
   }
 
-  function doPass(player, aimAngle) {
+  function pickPassMate(player, aimAngle, through) {
     const mates = players.filter((p) => p.team === player.team && p !== player && p.role !== 'GK');
     let best = null;
     let bestScore = -Infinity;
     for (const m of mates) {
       const ang = Math.atan2(m.y - player.y, m.x - player.x);
-      let diff = Math.abs(((ang - aimAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      const diff = Math.abs(angleDiff(ang, aimAngle));
       const d = dist(player.x, player.y, m.x, m.y);
       const forward = (m.x - player.x) * attackDir(player.team);
-      const score = -diff * 14 - d * 0.05 + forward * 0.12;
+      let score = -diff * 14 - d * 0.05 + forward * 0.12;
+      if (through) {
+        // Through-balls hunt the runner: forward position and pace win.
+        const runSpeed = Math.hypot(m.vx, m.vy);
+        score += forward * 0.22 + runSpeed * 0.8 + (m.role === 'FW' ? 3 : 0);
+      }
       if (score > bestScore) {
         bestScore = score;
         best = m;
       }
     }
+    return best;
+  }
+
+  function doPass(player, aimAngle) {
+    const best = pickPassMate(player, aimAngle, false);
     if (!best) return;
     const d = dist(player.x, player.y, best.x, best.y);
     const travel = d / PHYSICS.passSpeed;
@@ -238,22 +290,57 @@ export function createWorld(seed, options) {
     const angle = Math.atan2(ty - player.y, tx - player.x);
     const speed = clamp(d / Math.max(0.25, travel), 9, 21);
     world.ball.passTarget = best;
-    kickBall(player, angle, speed, 0);
+    kickBall(player, angle, speed, 0, rng.range(-0.6, 0.6));
     world.stats[player.team].passes++;
-    emit('pass', { x: player.x, y: player.y });
+    nudgeMomentum(player.team, 0.4);
+    emit('pass', { team: player.team, name: player.name, x: player.x, y: player.y });
   }
 
-  function doShoot(player, aimAngle, power) {
+  // The through-ball: zipped ahead of the best runner so he meets it in
+  // stride behind the defensive line. Riskier than a pass to feet — the
+  // keeper and the covering defender both hunt it.
+  function doThroughBall(player, aimAngle) {
+    const best = pickPassMate(player, aimAngle, true);
+    if (!best) {
+      doPass(player, aimAngle);
+      return;
+    }
+    const attack = attackDir(player.team);
+    const lead = 7.5;
+    const tx = clamp(best.x + best.vx * 0.55 + attack * lead, 1.5, PITCH.length - 1.5);
+    const ty = clamp(best.y + best.vy * 0.55, 2, PITCH.width - 2);
+    const angle = Math.atan2(ty - player.y, tx - player.x);
+    const d = dist(player.x, player.y, tx, ty);
+    const speed = clamp(d * 0.95, 13, PHYSICS.throughSpeed + 3);
+    world.ball.passTarget = best;
+    kickBall(player, angle, speed, 0.35, rng.range(-0.4, 0.4));
+    world.stats[player.team].passes++;
+    world.stats[player.team].through++;
+    world.hype[player.team] = clamp(world.hype[player.team] + 4, 0, 100);
+    nudgeMomentum(player.team, 2.2);
+    emit('through', { team: player.team, name: player.name, target: best.name, x: player.x, y: player.y });
+  }
+
+  function doShoot(player, aimAngle, power, curl) {
     const starBoost = 1 + player.stars * STAR.shotPerStar;
     const speed = (PHYSICS.shotSpeedMin + (PHYSICS.shotSpeedMax - PHYSICS.shotSpeedMin) * power) * starBoost;
     const height = power * power * 6.5;
-    const spread = power > 0.85 ? rng.range(-0.045, 0.045) : rng.range(-0.015, 0.015);
+    // Tired legs spray the ball: low stamina widens the spread.
+    const fatigue = (1 - player.stamina) * 0.022;
+    const spreadBase = power > 0.85 ? 0.045 : 0.015;
+    const spread = rng.range(-spreadBase - fatigue, spreadBase + fatigue);
+    // Curl comes from the dialled-in curl plus a natural bend when the shot
+    // is struck across the body (aim far from facing).
+    const acrossBody = clamp(angleDiff(aimAngle, player.facing) * 2.2, -2.4, 2.4);
+    const spin = clamp((curl || 0) * PHYSICS.spinMax + acrossBody, -PHYSICS.spinMax, PHYSICS.spinMax);
     world.ball.shotBy = player;
+    world.ball.shotSpin = spin;
     world.ball.passTarget = null;
-    kickBall(player, aimAngle + spread, speed, height);
+    kickBall(player, aimAngle + spread, speed, height, spin);
     world.stats[player.team].shots++;
     world.hype[player.team] = clamp(world.hype[player.team] + 6, 0, 100);
-    emit('shoot', { power, x: player.x, y: player.y });
+    nudgeMomentum(player.team, 5);
+    emit('shoot', { team: player.team, name: player.name, power, curl: spin, x: player.x, y: player.y });
   }
 
   function doTackle(player, slide) {
@@ -267,13 +354,13 @@ export function createWorld(seed, options) {
       player.vx += Math.cos(player.facing) * lunge;
       player.vy += Math.sin(player.facing) * lunge;
     }
-    emit('tackle', { slide, x: player.x, y: player.y });
+    emit('tackle', { team: player.team, name: player.name, slide, x: player.x, y: player.y });
     const carrier = b.owner;
     if (carrier && carrier.team !== player.team) {
       const d = dist(player.x, player.y, carrier.x, carrier.y);
       if (d <= range + PHYSICS.playerRadius) {
         const toCarrier = Math.atan2(carrier.y - player.y, carrier.x - player.x);
-        const facingDiff = Math.abs(((toCarrier - carrier.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+        const facingDiff = Math.abs(angleDiff(toCarrier, carrier.facing));
         const fromBehind = facingDiff < 0.9; // carrier facing away from tackler
         let chance = slide ? 0.68 : 0.5;
         if (player.team === 0) chance += difficulty.playerTackleBonus;
@@ -282,7 +369,8 @@ export function createWorld(seed, options) {
         if (rng.chance(clamp(chance, 0.15, 0.92))) {
           world.stats[player.team].tackles++;
           giveBall(player);
-          emit('steal', { x: player.x, y: player.y });
+          nudgeMomentum(player.team, 2);
+          emit('steal', { team: player.team, name: player.name, x: player.x, y: player.y });
           return;
         }
         // Missed: a slide that takes the man is a foul.
@@ -307,8 +395,8 @@ export function createWorld(seed, options) {
 
   function foul(offender, victim) {
     world.stats[offender.team].fouls++;
-    emit('foul', { x: victim.x, y: victim.y });
-    banner('FOUL — ' + TEAMS[victim.team].short + ' free kick', 1.6);
+    emit('foul', { team: offender.team, name: offender.name, x: victim.x, y: victim.y });
+    banner('FOUL — ' + teams[victim.team].short + ' free kick', 1.6);
     startRestart('freekick', victim.team, clamp(victim.x, 3, PITCH.length - 3), clamp(victim.y, 3, PITCH.width - 3));
   }
 
@@ -326,6 +414,7 @@ export function createWorld(seed, options) {
     world.ball.vx = 0;
     world.ball.vy = 0;
     world.ball.vz = 0;
+    world.ball.spin = 0;
     world.ball.shotBy = null;
     world.ball.passTarget = null;
     taker.x = x - attackDir(team) * 0.6;
@@ -358,8 +447,8 @@ export function createWorld(seed, options) {
       const mate = players[taker.team * 5 + 2 + rng.int(0, 1)];
       const angle = Math.atan2(mate.y - taker.y, mate.x - taker.x);
       world.ball.passTarget = mate;
-      kickBall(taker, angle, 17, 3.2);
-      emit('pass', { x: taker.x, y: taker.y });
+      kickBall(taker, angle, 17, 3.2, 0);
+      emit('pass', { team: taker.team, name: taker.name, x: taker.x, y: taker.y });
       return;
     }
     if (r.kind === 'corner') {
@@ -367,13 +456,15 @@ export function createWorld(seed, options) {
       const tx = gx - attackDir(taker.team) * 6;
       const ty = PITCH.width / 2 + rng.range(-3, 3);
       const angle = Math.atan2(ty - taker.y, tx - taker.x);
-      kickBall(taker, angle, 16, 4.2);
+      // Corners whip in with inswing toward the penalty spot.
+      const inswing = (taker.y < PITCH.width / 2 ? 1 : -1) * attackDir(taker.team) * 3.2;
+      kickBall(taker, angle, 16, 4.2, inswing);
       world.ball.passTarget = players[taker.team * 5 + 4];
-      emit('pass', { x: taker.x, y: taker.y });
+      emit('pass', { team: taker.team, name: taker.name, x: taker.x, y: taker.y });
       return;
     }
     // Throw-in and free kick: play it to a team-mate.
-    const aim = Math.atan2(PITCH.width / 2 - taker.y, (PITCH.length / 2 - taker.x) * attackDir(taker.team) + taker.x - taker.x);
+    const aim = Math.atan2(PITCH.width / 2 - taker.y, attackDir(taker.team) * 20);
     giveBall(taker);
     if (taker.team !== 0 || r.kind === 'throwin') {
       doPass(taker, aim);
@@ -383,6 +474,7 @@ export function createWorld(seed, options) {
   function goalScored(team) {
     const b = world.ball;
     const scorer = b.shotBy && b.shotBy.team === team ? b.shotBy : b.lastTouch;
+    const curled = Math.abs(b.shotSpin) > 2.6;
     world.score[team]++;
     if (scorer) {
       scorer.goals++;
@@ -392,12 +484,13 @@ export function createWorld(seed, options) {
     world.stats[team].onTarget++;
     world.hype[team] = clamp(world.hype[team] + 35, 0, 100);
     world.hype[1 - team] = clamp(world.hype[1 - team] - 15, 0, 100);
-    world.lastGoal = { team, scorer, minute: matchMinute() };
+    nudgeMomentum(team, 26);
+    world.lastGoal = { team, scorer, minute: matchMinute(), curl: curled };
     world.phase = 'goal';
     world.phaseT = 2.6;
     const starText = scorer && scorer.stars >= STAR.maxStars ? ' — ON FIRE!' : scorer ? ' ★'.repeat(scorer.stars) : '';
-    banner('GOAL! ' + TEAMS[team].name + (scorer ? ' — ' + scorer.name : '') + starText, 2.4);
-    emit('goal', { team, x: b.x, y: b.y, scorer });
+    banner('GOAL! ' + teams[team].name + (scorer ? ' — ' + scorer.name : '') + starText, 2.4);
+    emit('goal', { team, x: b.x, y: b.y, scorer, name: scorer ? scorer.name : '', curl: curled });
   }
 
   function checkGoalOrOut() {
@@ -419,12 +512,12 @@ export function createWorld(seed, options) {
         world.stats[attackingTeam].onTarget++;
       }
       if (lastTeam === defendingTeam) {
-        banner('Corner — ' + TEAMS[attackingTeam].short, 1.4);
+        banner('Corner — ' + teams[attackingTeam].short, 1.4);
         const cx = b.x > PITCH.length ? PITCH.length - 0.6 : 0.6;
         const cy = b.y < midY ? 0.6 : PITCH.width - 0.6;
         startRestart('corner', attackingTeam, cx, cy);
       } else {
-        banner('Goal kick — ' + TEAMS[defendingTeam].short, 1.4);
+        banner('Goal kick — ' + teams[defendingTeam].short, 1.4);
         const gx = goalX(defendingTeam) + (goalX(defendingTeam) === 0 ? PITCH.sixDepth : -PITCH.sixDepth);
         startRestart('goalkick', defendingTeam, gx, midY);
       }
@@ -433,7 +526,7 @@ export function createWorld(seed, options) {
     if (b.y < 0 || b.y > PITCH.width) {
       const lastTeam = b.lastTouch ? b.lastTouch.team : 0;
       const team = 1 - lastTeam;
-      banner('Throw-in — ' + TEAMS[team].short, 1.2);
+      banner('Throw-in — ' + teams[team].short, 1.2);
       startRestart('throwin', team, clamp(b.x, 2, PITCH.length - 2), b.y < 0 ? 0.7 : PITCH.width - 0.7);
     }
   }
@@ -455,9 +548,11 @@ export function createWorld(seed, options) {
         const speed = Math.hypot(b.vx, b.vy) * 0.62;
         b.vx = Math.cos(ang) * speed;
         b.vy = Math.sin(ang) * speed;
+        b.spin *= -0.4;
         b.x = post.x + Math.cos(ang) * (PHYSICS.ballRadius + 0.2);
         b.y = post.y + Math.sin(ang) * (PHYSICS.ballRadius + 0.2);
         if (b.shotBy) world.stats[b.shotBy.team].onTarget++;
+        nudgeMomentum(b.shotBy ? b.shotBy.team : 0, 3);
         emit('post', { x: post.x, y: post.y });
       }
     }
@@ -505,6 +600,16 @@ export function createWorld(seed, options) {
     const retain = Math.pow(friction, dt);
     b.vx *= retain;
     b.vy *= retain;
+    // Magnus effect: spin bends the flight sideways, strongest in the air.
+    const speedNow = Math.hypot(b.vx, b.vy);
+    if (Math.abs(b.spin) > 0.05 && speedNow > 1) {
+      const airFactor = b.z > 0.05 ? 1 : 0.45;
+      const ax = -b.vy * PHYSICS.magnus * b.spin * airFactor;
+      const ay = b.vx * PHYSICS.magnus * b.spin * airFactor;
+      b.vx += ax * dt;
+      b.vy += ay * dt;
+      b.spin *= Math.pow(PHYSICS.spinDecay, dt);
+    }
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     if (b.z > 0 || b.vz > 0) {
@@ -514,6 +619,7 @@ export function createWorld(seed, options) {
         b.z = 0;
         if (Math.abs(b.vz) > 1.5) {
           b.vz = -b.vz * 0.42;
+          b.spin *= 0.6;
           emit('bounce', { x: b.x, y: b.y });
         } else {
           b.vz = 0;
@@ -533,21 +639,31 @@ export function createWorld(seed, options) {
       if (d > reach || b.z > 1.7) continue;
       const isShot = b.shotBy && b.shotBy.team !== p.team;
       if (p.role === 'GK' && isShot) {
-        const saveChance = clamp(1.02 - speed * 0.02, 0.3, 0.93) * difficulty.gkReach;
+        // Curl and pace beat keepers: spin shaves the save chance, and a
+        // keeper at full stretch parries more often than he catches.
+        const saveChance = clamp(1.04 - speed * 0.02 - Math.abs(b.spin) * 0.014, 0.26, 0.94) * difficulty.gkReach;
         if (rng.chance(saveChance)) {
           world.stats[b.shotBy.team].onTarget++;
-          if (rng.chance(0.55)) {
+          world.stats[p.team].saves++;
+          nudgeMomentum(p.team, 6);
+          const catchChance = speed < 16 ? 0.62 : 0.34;
+          if (rng.chance(catchChance)) {
             giveBall(p);
-            emit('save', { x: p.x, y: p.y, caught: true });
+            emit('save', { team: p.team, keeper: p.name, x: p.x, y: p.y, caught: true });
           } else {
-            const ang = Math.atan2(b.y - p.y, b.x - p.x) + rng.range(-0.7, 0.7);
-            const out = rng.range(7, 12);
-            b.vx = Math.cos(ang) * out;
-            b.vy = Math.sin(ang) * out;
-            b.vz = rng.range(1, 3);
+            // Parry wide: strong wrists push the ball toward the touchline
+            // and away from the goal mouth, never back into the six-yard box.
+            const midY = PITCH.width / 2;
+            const wide = (b.y >= midY ? 1 : -1) * rng.range(5.5, 9.5);
+            const out = attackDir(p.team) * rng.range(6, 10.5);
+            b.vx = out;
+            b.vy = wide;
+            b.vz = rng.range(1.2, 3.2);
+            b.spin *= 0.3;
             b.lastTouch = p;
             b.shotBy = null;
-            emit('save', { x: p.x, y: p.y, caught: false });
+            b.shotSpin = 0;
+            emit('save', { team: p.team, keeper: p.name, x: p.x, y: p.y, caught: false });
           }
           return;
         }
@@ -567,7 +683,7 @@ export function createWorld(seed, options) {
         continue;
       }
       giveBall(p);
-      emit('control', { x: p.x, y: p.y });
+      emit('control', { team: p.team, name: p.name, x: p.x, y: p.y });
       return;
     }
   }
@@ -605,24 +721,35 @@ export function createWorld(seed, options) {
       : (moving ? Math.atan2(control.moveY, control.moveX) : p.facing);
 
     if (hasBall) {
+      if (control.throughPressed) {
+        doThroughBall(p, aim);
+        world.charging = false;
+        world.charge = 0;
+        world.curl = 0;
+        return;
+      }
       if (control.passPressed) {
         doPass(p, aim);
         world.charging = false;
         world.charge = 0;
+        world.curl = 0;
         return;
       }
       if (control.shootHeld) {
         world.charging = true;
         world.charge = clamp(world.charge + dt / 0.75, 0, 1);
+        world.curl = clamp(control.curve || 0, -1, 1);
       } else if (world.charging) {
-        doShoot(p, aim, Math.max(0.18, world.charge));
+        doShoot(p, aim, Math.max(0.18, world.charge), world.curl);
         world.charging = false;
         world.charge = 0;
+        world.curl = 0;
         return;
       }
     } else {
       world.charging = false;
       world.charge = 0;
+      world.curl = 0;
       if (control.tacklePressed) doTackle(p, control.sprint);
       else if (control.shootPressed) doTackle(p, false);
     }
@@ -634,15 +761,15 @@ export function createWorld(seed, options) {
       world.clock = 0;
       world.phase = 'halftime';
       world.phaseT = 2.4;
-      banner('HALF TIME — ' + TEAMS[0].short + ' ' + world.score[0] + ' : ' + world.score[1] + ' ' + TEAMS[1].short, 2.2);
+      banner('HALF TIME — ' + teams[0].short + ' ' + world.score[0] + ' : ' + world.score[1] + ' ' + teams[1].short, 2.2);
       emit('halftime', {});
     } else {
       world.phase = 'fulltime';
       world.finished = true;
       const [a, c] = world.score;
       world.winnerText = a === c
-        ? 'A draw at the final whistle'
-        : TEAMS[a > c ? 0 : 1].name + ' win the Portside Street League';
+        ? 'Level at the final whistle — penalties will decide it'
+        : teams[a > c ? 0 : 1].name + ' ' + finalLabel;
       banner('FULL TIME', 3);
       emit('fulltime', {});
     }
@@ -680,6 +807,11 @@ export function createWorld(seed, options) {
         emit('surge', { team: t });
       }
       world.hype[t] = clamp(world.hype[t] - dt * 0.7, 0, 100);
+    }
+    // Momentum drifts with possession and relaxes toward level.
+    if (world.phase === 'play') {
+      nudgeMomentum(world.possessionTeam, dt * 1.1);
+      world.momentum *= Math.pow(0.985, dt * 60 * 0.016);
     }
 
     if (world.phase === 'kickoff') {
@@ -749,19 +881,20 @@ export function createWorld(seed, options) {
       if (!intent) continue;
       movePlayer(p, intent.tx, intent.ty, intent.speed, dt);
       if (intent.action === 'pass') doPass(p, intent.aim);
-      else if (intent.action === 'shoot') doShoot(p, intent.aim, intent.power || 0.6);
+      else if (intent.action === 'through') doThroughBall(p, intent.aim);
+      else if (intent.action === 'shoot') doShoot(p, intent.aim, intent.power || 0.6, intent.curl || 0);
       else if (intent.action === 'tackle') doTackle(p, intent.slide);
       else if (intent.action === 'clear') {
         const angle = Math.atan2(PITCH.width / 2 - p.y, attackDir(p.team) * 30);
-        kickBall(p, angle, 19, 3.5);
+        kickBall(p, angle, 19, 3.5, 0);
         world.ball.passTarget = null;
-        emit('pass', { x: p.x, y: p.y });
+        emit('pass', { team: p.team, name: p.name, x: p.x, y: p.y });
       } else if (intent.action === 'gkdistribute') {
         const mate = players[p.team * 5 + 2 + rng.int(0, 2)];
         const angle = Math.atan2(mate.y - p.y, mate.x - p.x);
         world.ball.passTarget = mate;
-        kickBall(p, angle, 16, 3);
-        emit('pass', { x: p.x, y: p.y });
+        kickBall(p, angle, 16, 3, 0);
+        emit('pass', { team: p.team, name: p.name, x: p.x, y: p.y });
       }
     }
 
@@ -773,6 +906,7 @@ export function createWorld(seed, options) {
   world.placeFormation = placeFormation;
   world.giveBall = giveBall;
   world.doPass = doPass;
+  world.doThroughBall = doThroughBall;
   world.doShoot = doShoot;
   world.startRestart = startRestart;
 

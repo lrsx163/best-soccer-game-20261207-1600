@@ -1,6 +1,7 @@
 // Golden Boot team AI: formation shapes that shift with the ball, pressing and
 // containment when defending, support runs and through-balls when attacking,
-// and a goalkeeper who tracks the ball, advances, dives and distributes.
+// curved finishing, and a goalkeeper who reads the shot early, tracks the
+// ball's curl, dives, parries wide and distributes.
 
 import { PHYSICS, PITCH } from './config.js';
 import { clamp, dist } from './random.js';
@@ -20,12 +21,22 @@ function shiftedHome(world, p) {
   };
 }
 
+// Where a spinning ball crosses the goal line: straight-line prediction plus
+// the sideways drift the Magnus effect adds over the flight.
+function predictedCrossY(world, gx) {
+  const b = world.ball;
+  const t = Math.abs((gx - b.x) / b.vx);
+  const drift = 0.5 * PHYSICS.magnus * b.spin * b.vx * t * t;
+  return { t, crossY: b.y + b.vy * t + drift };
+}
+
 function goalkeeperIntent(world, p, dt) {
   const b = world.ball;
   const gx = world.goalX(p.team);
   const dir = world.attackDir(p.team); // pointing away from own goal
   const midY = PITCH.width / 2;
   const ballDist = dist(p.x, p.y, b.x, b.y);
+  const diff = world.difficulty;
 
   if (b.owner === p) {
     p.gkHoldT = (p.gkHoldT || 0) + dt;
@@ -37,22 +48,36 @@ function goalkeeperIntent(world, p, dt) {
   }
   p.gkHoldT = 0;
 
-  // Shot incoming: predict where the ball crosses the goal line and dive.
+  // Shot incoming: predict the crossing point (curl included) and dive.
   const movingToGoal = (gx === 0 && b.vx < -4) || (gx === PITCH.length && b.vx > 4);
   if (!b.owner && movingToGoal && b.z < 2.6) {
-    const t = Math.abs((gx - b.x) / b.vx);
-    if (t < 1.4) {
-      const crossY = b.y + b.vy * t;
-      if (Math.abs(crossY - midY) < PITCH.goalWidth / 2 + 1.5) {
-        const diveY = clamp(crossY, midY - PITCH.goalWidth / 2, midY + PITCH.goalWidth / 2);
-        if (p.diveT <= 0 && Math.abs(diveY - p.y) > 0.7) {
-          p.diveT = 0.45;
-          p.diveVx = dir * 1.2;
-          p.diveVy = clamp((diveY - p.y) * 6.5, -13, 13) * world.difficulty.gkReach;
-          world.emit('dive', { x: p.x, y: p.y });
-        }
-        return { tx: gx + dir * 0.8, ty: diveY, speed: 10 };
+    const { t, crossY } = predictedCrossY(world, gx);
+    if (t < 1.4 && Math.abs(crossY - midY) < PITCH.goalWidth / 2 + 1.5) {
+      const diveY = clamp(crossY, midY - PITCH.goalWidth / 2, midY + PITCH.goalWidth / 2);
+      if (p.diveT <= 0 && Math.abs(diveY - p.y) > 0.7) {
+        p.diveT = 0.45;
+        p.diveVx = dir * 1.2;
+        p.diveVy = clamp((diveY - p.y) * 6.5, -13, 13) * diff.gkReach;
+        world.emit('dive', { team: p.team, keeper: p.name, x: p.x, y: p.y });
       }
+      return { tx: gx + dir * 0.8, ty: diveY, speed: 10 };
+    }
+  }
+
+  // Anticipation: an opponent carrier shaping to shoot gives the keeper a
+  // tell. The keeper cheats toward the far corner the shooter's body shape
+  // points at — scaled by how well this difficulty reads the game — so a
+  // telegraphed shot is covered and only a disguised or bent one beats him.
+  let readBias = 0;
+  const carrier = b.owner;
+  if (carrier && carrier.team !== p.team) {
+    const carrierGoalDist = Math.abs(gx - carrier.x);
+    const charging = carrier.team === 0 && world.charging;
+    if (carrierGoalDist < 34 && (charging || carrierGoalDist < 22)) {
+      const aimSide = Math.sin(carrier.facing) >= 0 ? 1 : -1;
+      const farSide = carrier.y < midY ? 1 : -1;
+      const tell = charging ? aimSide : farSide;
+      readBias = tell * diff.gkRead * (charging ? 2.6 : 1.4);
     }
   }
 
@@ -60,7 +85,11 @@ function goalkeeperIntent(world, p, dt) {
   const angle = Math.atan2(b.y - midY, Math.abs(b.x - gx) + 6);
   const advance = clamp(10 - ballDist * 0.08, 1.2, 6);
   const tx = gx + dir * advance;
-  const ty = clamp(midY + Math.tan(angle) * advance * 1.4, midY - PITCH.goalWidth / 2 - 1, midY + PITCH.goalWidth / 2 + 1);
+  const ty = clamp(
+    midY + Math.tan(angle) * advance * 1.4 + readBias,
+    midY - PITCH.goalWidth / 2 - 1,
+    midY + PITCH.goalWidth / 2 + 1,
+  );
   const looseClose = !b.owner && ballDist < 9 && b.z < 1.2;
   return { tx: looseClose ? b.x : tx, ty: looseClose ? b.y : ty, speed: looseClose ? 9 : 6.5 };
 }
@@ -87,7 +116,25 @@ function carrierIntent(world, p, dt) {
       let aim = Math.atan2(aimY - p.y, targetGoalX - p.x);
       const power = clamp(goalDist / 32, 0.4, 0.95);
       if (isAiTeam) aim += world.rng.range(-diff.aiShotError, diff.aiShotError) + world.rng.range(-power * 0.05, power * 0.05);
-      return { tx: p.x, ty: p.y, speed: 0, action: 'shoot', aim, power };
+      // Bend it round the keeper: curl toward the far corner from the
+      // shooter's side, strongest from the edge of the box.
+      const side = p.y < midY ? 1 : -1;
+      const curl = clamp(side * attack * world.rng.range(0.25, 0.8), -1, 1);
+      return { tx: p.x, ty: p.y, speed: 0, action: 'shoot', aim, power, curl };
+    }
+    // Through-ball: a forward runner level with the last defender is the cue.
+    const runner = world.players
+      .filter((m) => m.team === p.team && m !== p && m.role === 'FW')
+      .sort((a, c) => (c.x - a.x) * attack - (a.x - c.x) * attack)[0];
+    if (runner && pressure < 5.5 && goalDist > 24) {
+      const runnerForward = (runner.x - p.x) * attack;
+      const lastDef = world.players
+        .filter((m) => m.team !== p.team && m.role !== 'GK')
+        .reduce((best, m) => Math.max(best, (m.x - p.x) * attack), -99);
+      if (runnerForward > 4 && runnerForward > lastDef - 6 && world.rng.chance(isAiTeam ? 0.55 : 0.7)) {
+        const aim = Math.atan2(runner.y - p.y, runner.x - p.x);
+        return { tx: p.x, ty: p.y, speed: 0, action: 'through', aim };
+      }
     }
     if (pressure < 4.0 && world.rng.chance(isAiTeam ? 0.5 : 0.7)) {
       const aim = Math.atan2(midY - p.y, attack * 20);
@@ -113,11 +160,13 @@ function supportIntent(world, p) {
   const b = world.ball;
   const home = shiftedHome(world, p);
   const attack = world.attackDir(p.team);
-  // Forwards make runs beyond the ball; midfielders offer a passing lane.
+  // Forwards curve their runs to stay level with the ball, then attack the
+  // space a through-ball would find; midfielders offer a passing lane.
   if (p.role === 'FW') {
+    const curve = Math.sin(world.time * 0.9 + p.index) * 3.5;
     return {
       tx: clamp(b.x + attack * 12, 2, PITCH.length - 2),
-      ty: clamp(PITCH.width / 2 + (p.homeY > PITCH.width / 2 ? 7 : -7), 3, PITCH.width - 3),
+      ty: clamp(PITCH.width / 2 + (p.homeY > PITCH.width / 2 ? 7 : -7) + curve, 3, PITCH.width - 3),
       speed: 8.2,
     };
   }
@@ -159,7 +208,8 @@ function defendIntent(world, p, dt) {
       return intent;
     }
     if (rank === 1) {
-      // Contain: stay goal-side, tight to the carrier's shooting lane.
+      // Contain: stay goal-side, tight to the carrier's shooting lane, and
+      // shade the side the carrier would bend a shot toward.
       const gx = world.goalX(p.team);
       const toGoal = Math.atan2(PITCH.width / 2 - carrier.y, gx - carrier.x);
       const tx = carrier.x + Math.cos(toGoal) * 3.4;
@@ -174,7 +224,9 @@ function defendIntent(world, p, dt) {
       return { tx: b.x + b.vx * 0.25, ty: b.y + b.vy * 0.25, speed: 9.0 };
     }
     if (rank === 1 && world.ball.passTarget && world.ball.passTarget.team !== p.team) {
-      return { tx: b.x, ty: b.y, speed: 8.4 };
+      // Track the through-ball runner, not just the ball.
+      const runner = world.ball.passTarget;
+      return { tx: runner.x + runner.vx * 0.3, ty: runner.y + runner.vy * 0.3, speed: 8.6 };
     }
     return { tx: home.x, ty: home.y, speed: 7.2 };
   }

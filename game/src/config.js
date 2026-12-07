@@ -1,4 +1,5 @@
-// Golden Boot match configuration: pitch geometry, team identities, difficulty tuning.
+// Golden Boot match configuration: pitch geometry, team identities, difficulty
+// tuning, Portside Cup opponents and the physics constants for curved shots.
 // All distances are in pitch metres; the renderer maps metres to canvas pixels.
 
 export const VIEW = { width: 1280, height: 720 };
@@ -58,6 +59,81 @@ export const TEAMS = [
   },
 ];
 
+// Portside Cup opponents in fixture order. Each cup match swaps the visiting
+// side for the next opponent: new names, new kits and a sharper AI modifier,
+// so the three-match run escalates from a warm-up to a proper final.
+export const OPPONENTS = [
+  {
+    id: 'harbor',
+    name: 'Harbor Rovers',
+    short: 'HAR',
+    kit: '#3f7fbf',
+    kitDark: '#27517c',
+    shorts: '#eef3f8',
+    socks: '#16324a',
+    skin: ['#f7d7b5', '#8a5a3b', '#f2c79b', '#6e452a', '#c98d5e'],
+    hair: ['#5a3a1a', '#101820', '#caa46a', '#0d0d0d', '#241a12'],
+    aiBoost: 0.9,
+    blurb: 'Cup opener — honest workers, slow to press.',
+    players: [
+      { role: 'GK', name: 'Pell', number: 1 },
+      { role: 'DF', name: 'Dario', number: 3 },
+      { role: 'MF', name: 'Mina', number: 8 },
+      { role: 'MF', name: 'Otto', number: 6 },
+      { role: 'FW', name: 'Rafi', number: 9 },
+    ],
+  },
+  {
+    id: 'northfield',
+    name: 'Northfield United',
+    short: 'NOR',
+    kit: '#e8452c',
+    kitDark: '#a92a16',
+    shorts: '#f5f0e6',
+    socks: '#2b2b2b',
+    skin: ['#c98d5e', '#f2c79b', '#6e452a', '#f7d7b5', '#8a5a3b'],
+    hair: ['#0d0d0d', '#7a4a1f', '#241a12', '#d8d8d8', '#3a2410'],
+    aiBoost: 1.0,
+    blurb: 'The derby — Northfield press in packs.',
+    players: [
+      { role: 'GK', name: 'Bram', number: 1 },
+      { role: 'DF', name: 'Sana', number: 5 },
+      { role: 'MF', name: 'Rune', number: 6 },
+      { role: 'MF', name: 'Odile', number: 7 },
+      { role: 'FW', name: 'Vasko', number: 11 },
+    ],
+  },
+  {
+    id: 'kingsway',
+    name: 'Kingsway City',
+    short: 'KIN',
+    kit: '#7b3fe4',
+    kitDark: '#4c2494',
+    shorts: '#14101f',
+    socks: '#e8defc',
+    skin: ['#6e452a', '#f2c79b', '#c98d5e', '#8a5a3b', '#f7d7b5'],
+    hair: ['#d8d8d8', '#241a12', '#0d0d0d', '#caa46a', '#5a3a1a'],
+    aiBoost: 1.1,
+    blurb: 'Cup final — City bend shots and read yours.',
+    players: [
+      { role: 'GK', name: 'Vega', number: 1 },
+      { role: 'DF', name: 'Corin', number: 4 },
+      { role: 'MF', name: 'Alba', number: 10 },
+      { role: 'MF', name: 'Juno', number: 7 },
+      { role: 'FW', name: 'Sable', number: 11 },
+    ],
+  },
+];
+
+export const CUP = {
+  matches: OPPONENTS.length,
+  winPoints: 3,
+  drawPoints: 1,
+  // A drawn cup match is settled by a penalty shootout; the shootout winner
+  // takes the extra point, so every cup match produces a winner on the night.
+  shootoutBonus: 1,
+};
+
 // Home formation in normalised pitch coords: x from own goal (0) to opponent goal (1),
 // y across the pitch (0 top touchline, 1 bottom touchline).
 export const FORMATION = [
@@ -76,6 +152,7 @@ export const DIFFICULTY = {
     aiShotError: 0.16,
     aiPress: 0.55,
     gkReach: 0.8,
+    gkRead: 0.3,          // how early the keeper reads a charged shot
     playerTackleBonus: 0.12,
   },
   pro: {
@@ -85,6 +162,7 @@ export const DIFFICULTY = {
     aiShotError: 0.09,
     aiPress: 0.8,
     gkReach: 1.0,
+    gkRead: 0.55,
     playerTackleBonus: 0.0,
   },
   legend: {
@@ -94,6 +172,7 @@ export const DIFFICULTY = {
     aiShotError: 0.05,
     aiPress: 1.0,
     gkReach: 1.18,
+    gkRead: 0.85,
     playerTackleBonus: -0.08,
   },
 };
@@ -102,6 +181,11 @@ export const MATCH_LENGTHS = [
   { label: '2 min', halfSeconds: 60 },
   { label: '4 min', halfSeconds: 120 },
   { label: '6 min', halfSeconds: 180 },
+];
+
+export const MODES = [
+  { id: 'friendly', label: 'Friendly' },
+  { id: 'cup', label: 'Portside Cup' },
 ];
 
 export const PHYSICS = {
@@ -113,6 +197,7 @@ export const PHYSICS = {
   sprintSpeed: 11.2,
   aiBaseSpeed: 8.4,
   passSpeed: 15,
+  throughSpeed: 19,         // through-balls are zipped into space
   shotSpeedMin: 13,
   shotSpeedMax: 27,
   playerRadius: 0.85,
@@ -120,6 +205,9 @@ export const PHYSICS = {
   tackleRange: 1.7,
   slideRange: 2.6,
   controlRange: 1.15,
+  spinMax: 7,               // radians of curl authority on a fully bent shot
+  magnus: 0.055,            // lateral acceleration per unit of spin and speed
+  spinDecay: 0.55,          // spin retained per second in flight
 };
 
 export const STAR = {

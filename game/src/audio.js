@@ -1,5 +1,6 @@
 // Golden Boot sound: every effect is synthesised with WebAudio, no audio files.
-// A soft crowd bed runs under the match and swells when the ball crosses the line.
+// A soft crowd bed runs under the match and swells when the ball crosses the
+// line; the Cup Edition adds a goal horn, parry thumps and a shootout sting.
 
 export function createAudio() {
   let ctx = null;
@@ -75,6 +76,15 @@ export function createAudio() {
     src.start();
   }
 
+  function swellCrowd(peak, seconds) {
+    if (!ctx || muted || !crowdGain) return;
+    const now = ctx.currentTime;
+    crowdGain.gain.cancelScheduledValues(now);
+    crowdGain.gain.setValueAtTime(crowdLevel, now);
+    crowdGain.gain.linearRampToValueAtTime(peak, now + 0.25);
+    crowdGain.gain.exponentialRampToValueAtTime(Math.max(0.04, crowdLevel), now + seconds);
+  }
+
   return {
     unlock() {
       if (ensure() && ctx.state === 'suspended') ctx.resume();
@@ -92,6 +102,20 @@ export function createAudio() {
     },
     pass() {
       noiseBurst(0.06, 0.18, 1200);
+    },
+    through() {
+      noiseBurst(0.08, 0.22, 1500);
+      tone(520, 0.09, 'triangle', 0.12, 760);
+    },
+    curl() {
+      // A soft whoosh as the bent shot leaves the boot.
+      noiseBurst(0.16, 0.12, 2400);
+      tone(740, 0.16, 'sine', 0.07, 980);
+    },
+    parry() {
+      noiseBurst(0.12, 0.34, 650);
+      tone(150, 0.14, 'triangle', 0.28, 70);
+      swellCrowd(0.32, 1.4);
     },
     tackle() {
       noiseBurst(0.14, 0.3, 700);
@@ -128,24 +152,29 @@ export function createAudio() {
       osc.stop(ctx.currentTime + dur + 0.02);
       lfo.stop(ctx.currentTime + dur + 0.02);
     },
+    horn() {
+      // The Portside goal horn: a brassy two-tone blast over the roar.
+      tone(196, 0.85, 'sawtooth', 0.16, 185);
+      tone(294, 0.85, 'sawtooth', 0.1, 277);
+      setTimeout(() => tone(392, 0.5, 'triangle', 0.12), 120);
+    },
     goalCheer() {
       if (!ctx || muted) return;
-      const now = ctx.currentTime;
-      crowdGain.gain.cancelScheduledValues(now);
-      crowdGain.gain.setValueAtTime(crowdLevel, now);
-      crowdGain.gain.linearRampToValueAtTime(0.5, now + 0.25);
-      crowdGain.gain.exponentialRampToValueAtTime(Math.max(0.04, crowdLevel), now + 3.2);
+      swellCrowd(0.5, 3.2);
+      this.horn();
       [523, 659, 784, 1046].forEach((f, i) => {
         setTimeout(() => tone(f, 0.4, 'triangle', 0.18), i * 90);
       });
     },
     groan() {
       if (!ctx || muted) return;
-      const now = ctx.currentTime;
-      crowdGain.gain.cancelScheduledValues(now);
-      crowdGain.gain.setValueAtTime(0.3, now);
-      crowdGain.gain.exponentialRampToValueAtTime(Math.max(0.04, crowdLevel), now + 1.6);
+      swellCrowd(0.3, 1.6);
       tone(220, 0.5, 'sawtooth', 0.05, 150);
+    },
+    tension() {
+      // Shootout sting: a low pulse that hangs before the kick.
+      tone(110, 0.5, 'sine', 0.2, 98);
+      setTimeout(() => tone(165, 0.4, 'sine', 0.14, 147), 160);
     },
     setCrowd(level) {
       crowdLevel = level;
