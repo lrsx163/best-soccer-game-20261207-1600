@@ -6,6 +6,20 @@
 import { FORMATION, PHYSICS, PITCH, STAR, TEAMS, pitchToWorld } from './config.js';
 import { clamp, dist, makeRng } from './random.js';
 import { decideAiPlayer } from './ai.js';
+import {
+  breakShapedMove,
+  createStaminaSystem,
+  drainPressStamina,
+  drainSprintStamina,
+  isTeamPressing,
+  pressAsTeam,
+  recoverStaminaWhileShaped,
+  rewardShapedMove,
+  shapedMoveLabel,
+  staminaShotFactor,
+  staminaSpeedFactor,
+  tickStaminaSystem,
+} from './stamina.js';
 
 const GOAL_TOP = 2.4; // crossbar height in metres; higher shots sail over
 
@@ -94,6 +108,7 @@ export function createWorld(seed, options) {
       { shots: 0, onTarget: 0, passes: 0, through: 0, tackles: 0, fouls: 0, saves: 0, possession: 0 },
     ],
     possessionTeam: 0,
+    staminaSystem: createStaminaSystem(),
     hype: [20, 20],
     surgeT: [0, 0],
     momentum: 0, // -100 (visitors on top) .. 100 (Portside on top)
@@ -228,6 +243,19 @@ export function createWorld(seed, options) {
   // ---- actions -----------------------------------------------------------
 
   function giveBall(player) {
+    // A completed pass to a team-mate builds the shaped move; a turnover
+    // breaks the other side's chain before the new owner settles.
+    const passer = world.ball.lastTouch;
+    const wasPass = world.ball.passTarget === player && passer && passer.team === player.team && passer !== player;
+    if (wasPass) {
+      const move = rewardShapedMove(world.staminaSystem, player.team, player);
+      if (move.multiplier >= 2) {
+        banner(shapedMoveLabel(world.staminaSystem, player.team) + ' — shaped move!', 1.1);
+        emit('shapedmove', { team: player.team, chain: move.chain, multiplier: move.multiplier, name: player.name });
+      }
+    } else if (passer && passer.team !== player.team) {
+      breakShapedMove(world.staminaSystem, passer.team);
+    }
     world.ball.owner = player;
     world.ball.lastTouch = player;
     world.ball.passTarget = null;
@@ -325,8 +353,11 @@ export function createWorld(seed, options) {
     const starBoost = 1 + player.stars * STAR.shotPerStar;
     const speed = (PHYSICS.shotSpeedMin + (PHYSICS.shotSpeedMax - PHYSICS.shotSpeedMin) * power) * starBoost;
     const height = power * power * 6.5;
-    // Tired legs spray the ball: low stamina widens the spread.
-    const fatigue = (1 - player.stamina) * 0.022;
+    // Tired legs spray the ball; a shaped move (Move x2/x3 from completed
+    // passes) steadies the strike, so building the attack beats chasing it.
+    const moveMultiplier = world.staminaSystem.shapedMove.team === player.team
+      ? world.staminaSystem.shapedMove.multiplier : 1;
+    const fatigue = staminaShotFactor(player, moveMultiplier);
     const spreadBase = power > 0.85 ? 0.045 : 0.015;
     const spread = rng.range(-spreadBase - fatigue, spreadBase + fatigue);
     // Curl comes from the dialled-in curl plus a natural bend when the shot
@@ -564,7 +595,7 @@ export function createWorld(seed, options) {
     const dy = ty - p.y;
     const d = Math.hypot(dx, dy);
     const starBoost = 1 + p.stars * STAR.speedPerStar;
-    const maxSpeed = speed * starBoost * (0.75 + p.stamina * 0.25);
+    const maxSpeed = speed * starBoost * staminaSpeedFactor(p);
     let wantX = 0;
     let wantY = 0;
     if (d > 0.15) {
@@ -701,13 +732,17 @@ export function createWorld(seed, options) {
       return;
     }
 
+    // Holding the press key sends the whole side at the carrier; it costs
+    // every presser stamina, so it is a burst, not a default.
+    pressAsTeam(world.staminaSystem, 0, Boolean(control.pressHeld) && !hasBall);
     if (moving) {
       const wantSprint = control.sprint && p.stamina > 0.05;
       let speed = hasBall ? PHYSICS.dribbleSpeed : PHYSICS.runSpeed;
       if (wantSprint) {
         speed = hasBall ? PHYSICS.dribbleSpeed * 1.32 : PHYSICS.sprintSpeed;
-        if (world.surgeT[0] <= 0) p.stamina = clamp(p.stamina - dt * 0.16, 0, 1);
+        drainSprintStamina(p, dt, world.surgeT[0] > 0);
       }
+      if (isTeamPressing(world.staminaSystem, 0)) drainPressStamina(p, dt);
       const tx = p.x + control.moveX * 6;
       const ty = p.y + control.moveY * 6;
       movePlayer(p, tx, ty, speed, dt);
@@ -795,9 +830,11 @@ export function createWorld(seed, options) {
         p.diveVx *= 0.86;
         p.diveVy *= 0.86;
       }
-      const regen = world.hype[p.team] >= 100 ? 0.09 : 0.045;
-      p.stamina = clamp(p.stamina + regen * dt, 0, 1);
+      // Holding shape restores legs; sprinting and pressing spend them in
+      // updateControlled and the team-press step below.
+      recoverStaminaWhileShaped(p, dt, world.hype[p.team]);
     }
+    tickStaminaSystem(world.staminaSystem, dt);
     for (let t = 0; t < 2; t++) {
       world.surgeT[t] = Math.max(0, world.surgeT[t] - dt);
       if (world.hype[t] >= 100 && world.surgeT[t] <= 0) {
@@ -877,6 +914,12 @@ export function createWorld(seed, options) {
 
     for (const p of players) {
       if (p === world.controlled && p.team === 0) continue;
+      if (p.team === 0 && p.role !== 'GK' && isTeamPressing(world.staminaSystem, 0) && world.ball.owner && world.ball.owner.team === 1) {
+        // Team press: close the carrier down together, at a stamina cost.
+        drainPressStamina(p, dt);
+        movePlayer(p, world.ball.owner.x, world.ball.owner.y, PHYSICS.sprintSpeed * 0.92, dt);
+        continue;
+      }
       const intent = decideAiPlayer(world, p, dt, false);
       if (!intent) continue;
       movePlayer(p, intent.tx, intent.ty, intent.speed, dt);
@@ -909,6 +952,8 @@ export function createWorld(seed, options) {
   world.doThroughBall = doThroughBall;
   world.doShoot = doShoot;
   world.startRestart = startRestart;
+  world.shapedMoveLabel = () => shapedMoveLabel(world.staminaSystem, 0);
+  world.isTeamPressing = () => isTeamPressing(world.staminaSystem, 0);
 
   return world;
 }

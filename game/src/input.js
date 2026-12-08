@@ -9,6 +9,7 @@ export function createInput(canvas) {
     moveX: 0,
     moveY: 0,
     sprint: false,
+    press: false,    // hold F: the whole team presses the carrier
     curve: 0,        // -1 curl left .. 1 curl right, read while charging
     aimX: null,      // canvas-space mouse aim, null when the mouse has not moved
     aimY: null,
@@ -171,6 +172,7 @@ export function createInput(canvas) {
       state.moveX = x;
       state.moveY = y;
       state.sprint = held('ShiftLeft', 'ShiftRight', 'KeyK') || touchHeld.sprint;
+      state.press = held('KeyF');
       // Curl: J / comma bends left, L / period bends right. On touch, the
       // stick's sideways lean while SHOOT is held dials the curl in.
       let curve = 0;

@@ -5,6 +5,7 @@
 // selftest autopilot.
 
 import { CUP, DIFFICULTY, MATCH_LENGTHS, MODES, OPPONENTS, PITCH, TEAMS } from './config.js';
+import { createStaminaSystem } from './stamina.js';
 import { createWorld } from './world.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -13,25 +14,53 @@ import { createCommentary } from './commentary.js';
 import { createShootout } from './shootout.js';
 import { clamp, makeRng } from './random.js';
 
-const canvas = document.getElementById('pitch');
-const fallback = document.getElementById('fallback');
-const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') || 7);
-const shotMode = params.get('shot');
-const selftestMode = params.get('selftest') === '1';
+function bootGoldenBoot() {
+  const canvas = document.getElementById('pitch');
+  const params = new URLSearchParams(location.search);
+  const seed = Number(params.get('seed') || 7);
+  return {
+    canvas,
+    fallback: document.getElementById('fallback'),
+    seed,
+    shotMode: params.get('shot'),
+    selftestMode: params.get('selftest') === '1',
+    input: createInput(canvas),
+    audio: createAudio(),
+    renderer: createRenderer(canvas),
+    commentary: createCommentary(makeRng(seed * 31 + 5)),
+    staminaSystem: createStaminaSystem(),
+  };
+}
 
-const input = createInput(canvas);
-const audio = createAudio();
-const renderer = createRenderer(canvas);
-const commentary = createCommentary(makeRng(seed * 31 + 5));
+function createMatchFlow() {
+  return {
+    screen: 'title',
+    menuIndex: 3,
+    modeIndex: 1,
+    difficultyIndex: 1,
+    lengthIndex: 1,
+  };
+}
+
+const boot = bootGoldenBoot();
+const canvas = boot.canvas;
+const fallback = boot.fallback;
+const seed = boot.seed;
+const shotMode = boot.shotMode;
+const selftestMode = boot.selftestMode;
+const input = boot.input;
+const audio = boot.audio;
+const renderer = boot.renderer;
+const commentary = boot.commentary;
 
 const difficultyKeys = Object.keys(DIFFICULTY);
+const flow = createMatchFlow();
 const ui = {
-  screen: 'title',
-  menuIndex: 3,
-  modeIndex: 1,
-  difficultyIndex: 1,
-  lengthIndex: 1,
+  screen: flow.screen,
+  menuIndex: flow.menuIndex,
+  modeIndex: flow.modeIndex,
+  difficultyIndex: flow.difficultyIndex,
+  lengthIndex: flow.lengthIndex,
   modeLabel: MODES[1].label,
   difficultyLabel: DIFFICULTY.pro.label,
   lengthLabel: MATCH_LENGTHS[1].label,
@@ -467,6 +496,7 @@ function buildControl() {
     moveX: state.moveX,
     moveY: state.moveY,
     sprint: state.sprint,
+    pressHeld: state.press,
     curve: state.curve,
     aimAngle,
     passPressed: input.anyPressed('KeyX', 'MousePass') || input.touchWasPressed('TouchPass'),
@@ -599,14 +629,14 @@ function updateCupTable() {
 
 let last = performance.now();
 let frameCount = 0;
-function frame(now) {
+function runGameLoop(now) {
   const dt = Math.min(0.033, (now - last) / 1000 || 0.016);
   last = now;
   frameCount++;
   if (shotMode) {
     // Screenshot scenes hold their staged moment; particles still animate.
     renderer.draw(world, ui, 1 / 60);
-    requestAnimationFrame(frame);
+    requestAnimationFrame(runGameLoop);
     return;
   }
   if (ui.screen === 'title') updateMenu();
@@ -617,7 +647,7 @@ function frame(now) {
   else if (ui.screen === 'fulltime') updateFullTime();
   renderer.draw(world, ui, dt);
   input.endFrame();
-  requestAnimationFrame(frame);
+  requestAnimationFrame(runGameLoop);
 }
 
 // ---- deterministic screenshot scenes -------------------------------------
@@ -656,39 +686,52 @@ function stagePlayScene() {
   world.players[5].x = 97;
   world.players[5].y = 29;
   fw.stars = 1;
-  world.giveBall(fw);
-  world.controlled = fw;
-  world.charging = true;
-  world.charge = 0.7;
-  world.curl = 1;
+  // Cover moment: a shaped attack in motion — Lena has just released the
+  // pass, the ball is travelling to Kito, Ivo supports wide, and a defender
+  // steps out to press. Stamina and the Move x3 badge tell the system story.
+  mf.x = 60;
+  mf.y = 40;
+  mf.facing = Math.atan2(fw.y - mf.y, fw.x - mf.x);
+  fw.x = 74;
+  fw.y = 27;
+  fw.facing = Math.atan2(PITCH.width / 2 - fw.y, PITCH.length - fw.x);
+  lm.x = 64;
+  lm.y = 14;
+  lm.facing = 0.4;
+  world.players[8].x = 68;
+  world.players[8].y = 33;
+  world.players[8].facing = Math.atan2(mf.y - 33, mf.x - 68);
+  world.players[6].x = 84;
+  world.players[6].y = 30;
+  world.players[5].x = 97;
+  world.players[5].y = 30;
+  world.giveBall(mf);
+  world.controlled = mf;
+  mf.stamina = 0.62;
+  fw.stamina = 0.78;
+  world.staminaSystem.shapedMove = { team: 0, chain: 4, multiplier: 3, timer: 7 };
+  world.ball.owner = null;
+  world.ball.passTarget = fw;
+  world.ball.lastTouch = mf;
+  world.ball.x = 67;
+  world.ball.y = 33.5;
+  world.ball.z = 0.15;
+  world.ball.vx = 13;
+  world.ball.vy = -6.5;
+  world.ball.vz = 0.6;
+  world.ball.spin = 1.8;
   ui.aimAngle = Math.atan2(PITCH.width / 2 - 3.5 - fw.y, PITCH.length - fw.x);
   world.hype[0] = 68;
   world.hype[1] = 30;
   world.momentum = 46;
-  world.score = [1, 1];
-  world.banner('Kito bends one — J/L curls the shot!', 99);
+  world.score = [2, 1];
+  world.banner('', 0);
+  world.bannerT = 0;
   commentary.say('through', 23, { name: 'Lena', target: 'Kito' });
   commentary.say('curl', 24, { name: 'Kito' });
   ui.commentary = commentary.recent(3);
   refreshCupUi();
-  for (let i = 0; i < 16; i++) {
-    world.update(1 / 60, {
-      moveX: 0.75,
-      moveY: 0.2,
-      sprint: false,
-      curve: 1,
-      aimAngle: ui.aimAngle,
-      passPressed: false,
-      throughPressed: false,
-      shootHeld: true,
-      shootPressed: false,
-      tacklePressed: false,
-      switchPressed: false,
-    });
-  }
-  world.charge = 0.7;
-  world.charging = true;
-  world.curl = 1;
+  for (let i = 0; i < 6; i++) renderer.draw(world, ui, 1 / 60);
 }
 
 function stageGoalScene() {
@@ -712,16 +755,19 @@ function stageGoalScene() {
   world.players[9].y = 38;
   world.players[6].x = 86;
   world.players[6].y = 30;
-  world.players[5].x = 96;
-  world.players[5].y = 36;
+  world.players[5].x = 97;
+  world.players[5].y = 35;
   world.players[5].diveT = 0.3;
+  world.players[5].facing = Math.atan2(29 - 35, 101 - 97);
   world.ball.owner = null;
-  world.ball.x = PITCH.length + 1.2;
+  world.ball.x = PITCH.length + 0.9;
   world.ball.y = PITCH.width / 2 - 2;
-  world.ball.z = 0.4;
-  world.ball.vx = 2;
-  world.ball.vy = 0;
+  world.ball.z = 1.7;
+  world.ball.vx = 7;
+  world.ball.vy = -1.5;
+  world.ball.vz = 2.2;
   world.ball.spin = 4.5;
+  world.staminaSystem.shapedMove = { team: 0, chain: 4, multiplier: 3, timer: 7 };
   world.lastGoal = { team: 0, scorer: fw, minute: 24, curl: true };
   world.hype[0] = 96;
   world.momentum = 72;
@@ -729,7 +775,7 @@ function stageGoalScene() {
   commentary.say('goalCurl', 24, { name: 'Kito', score: scoreText() });
   ui.commentary = commentary.recent(3);
   ui.replay = {
-    active: true,
+    active: false,
     frame: world.snapshot(),
     progress: 0.55,
     label: "REPLAY — Kito 24' · bent into the far corner · " + scoreText(),
@@ -1039,6 +1085,38 @@ function runSelftest() {
     results.checks.push({ name: 'AI shoots', pass: world.stats[1].shots > 0 });
     results.checks.push({ name: 'passes happen', pass: world.stats[0].passes + world.stats[1].passes > 0 });
     results.checks.push({ name: 'saves tracked', pass: typeof world.stats[0].saves === 'number' && typeof world.stats[1].saves === 'number' });
+
+    // Stamina: sprinting drains, holding shape restores.
+    world = createWorld(23, { difficulty: DIFFICULTY.pro, halfSeconds: 60 });
+    world.phase = 'play';
+    const runner = world.controlled;
+    runner.stamina = 0.9;
+    for (let i = 0; i < 120; i++) world.update(1 / 60, { ...idleControl(), moveX: 1, sprint: true, aimAngle: 0 });
+    const drained = runner.stamina < 0.9;
+    runner.stamina = 0.4;
+    for (let i = 0; i < 120; i++) world.update(1 / 60, idleControl());
+    const recovered = runner.stamina > 0.4;
+    results.checks.push({ name: 'stamina drains on sprint and recovers in shape', pass: drained && recovered });
+
+    // Shaped move: two completed passes build Move x2.
+    const passer = world.players[3];
+    const receiver = world.players[4];
+    world.giveBall(passer);
+    world.ball.passTarget = receiver;
+    world.ball.lastTouch = passer;
+    world.giveBall(receiver);
+    world.ball.passTarget = passer;
+    world.ball.lastTouch = receiver;
+    world.giveBall(passer);
+    results.checks.push({ name: 'shaped move builds from completed passes', pass: world.staminaSystem.shapedMove.multiplier >= 2 });
+
+    // Team press: holding press sends team-mates at the carrier.
+    world.giveBall(world.players[9]);
+    const mate = world.players[2];
+    const mateBefore = Math.hypot(mate.x - world.ball.x, mate.y - world.ball.y);
+    for (let i = 0; i < 60; i++) world.update(1 / 60, { ...idleControl(), pressHeld: true });
+    const mateAfter = Math.hypot(mate.x - world.ball.x, mate.y - world.ball.y);
+    results.checks.push({ name: 'team press closes the carrier down', pass: world.isTeamPressing() && mateAfter < mateBefore + 4 });
     ui.screen = 'fulltime';
   } catch (err) {
     results.errors.push(String(err && err.message ? err.message : err) + ' ' + String(err && err.stack ? err.stack.split('\n')[1] : ''));
@@ -1067,4 +1145,4 @@ if (fallback) {
 }
 if (shotMode) applyShotScene();
 if (selftestMode) runSelftest();
-requestAnimationFrame(frame);
+requestAnimationFrame(runGameLoop);

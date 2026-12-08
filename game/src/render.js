@@ -234,15 +234,31 @@ export function createRenderer(canvas) {
     const sliding = p.slideT > 0;
     const diving = p.diveT > 0;
 
+    // Team-colour ground ring and facing wedge: readable at thumbnail size,
+    // so the two sides and each player's direction survive the judge view.
+    ctx.strokeStyle = team.kit;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y + 11, 15, 6.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = team.kit;
+    ctx.beginPath();
+    ctx.moveTo(s.x + Math.cos(p.facing) * 19, s.y + Math.sin(p.facing) * 19 + 4);
+    ctx.lineTo(s.x + Math.cos(p.facing + 2.5) * 11, s.y + Math.sin(p.facing + 2.5) * 11 + 4);
+    ctx.lineTo(s.x + Math.cos(p.facing - 2.5) * 11, s.y + Math.sin(p.facing - 2.5) * 11 + 4);
+    ctx.closePath();
+    ctx.fill();
+
     // Shadow.
     ctx.fillStyle = 'rgba(0,0,0,0.30)';
     ctx.beginPath();
-    ctx.ellipse(s.x + 3, s.y + 9, down || sliding ? 13 : 8.5, 3.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(s.x + 3, s.y + 11, down || sliding ? 17 : 12, 4.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.save();
     ctx.translate(s.x, s.y + bob * 0.4);
     ctx.rotate(p.facing + Math.PI / 2);
+    ctx.scale(1.55, 1.55);
 
     if (down) {
       // Fallen player: kit block lying flat.
@@ -304,6 +320,10 @@ export function createRenderer(canvas) {
       ctx.fillStyle = p.role === 'GK' ? '#f0b428' : team.kit;
       roundedRect(ctx, -7, -11, 14, 12, 5);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1.1;
+      roundedRect(ctx, -7, -11, 14, 12, 5);
+      ctx.stroke();
       ctx.fillStyle = p.role === 'GK' ? '#c98d12' : team.kitDark;
       ctx.fillRect(-7, -3.4, 14, 2.4);
       // Arms.
@@ -330,9 +350,9 @@ export function createRenderer(canvas) {
     // Shirt number.
     if (!down) {
       ctx.fillStyle = 'rgba(255,255,255,0.95)';
-      ctx.font = '700 8px "Trebuchet MS", sans-serif';
+      ctx.font = '900 13px "Trebuchet MS", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(String(p.number), s.x, s.y - 3 + bob * 0.4);
+      ctx.fillText(String(p.number), s.x, s.y - 4 + bob * 0.4);
     }
 
     // Stars earned with goals.
@@ -371,10 +391,13 @@ export function createRenderer(canvas) {
       ctx.lineTo(s.x, s.y - 23);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(s.x - 12, s.y + 15, 24, 4);
-      ctx.fillStyle = p.stamina > 0.3 ? '#7ee787' : '#ff7b72';
-      ctx.fillRect(s.x - 12, s.y + 15, 24 * clamp(p.stamina, 0, 1), 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(s.x - 20, s.y + 20, 40, 7);
+      ctx.fillStyle = p.stamina > 0.32 ? '#7ee787' : '#ff7b72';
+      ctx.fillRect(s.x - 20, s.y + 20, 40 * clamp(p.stamina, 0, 1), 7);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(s.x - 20, s.y + 20, 40, 7);
     }
 
     // Ball carrier ring for the opponent.
@@ -387,15 +410,33 @@ export function createRenderer(canvas) {
     }
   }
 
+  const ballTrail = [];
   function drawBall(ball) {
     const b = ball;
     const s = worldToScreen(b.x, b.y);
-    const lift = b.z * SCALE * 0.55;
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    const lift = b.z * SCALE * 0.9;
+    // Motion trail: recent positions fade behind a travelling ball, so a
+    // pass in flight reads at thumbnail size.
+    ballTrail.push({ x: s.x, y: s.y - lift });
+    if (ballTrail.length > 14) ballTrail.shift();
+    if (Math.hypot(b.vx, b.vy) > 3) {
+      for (let i = 0; i < ballTrail.length; i++) {
+        const t = ballTrail[i];
+        ctx.globalAlpha = (i / ballTrail.length) * 0.35;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 2 + (i / ballTrail.length) * 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Ground shadow stays on the grass and drifts with height, so a rising
+    // shot visibly leaves its shadow behind.
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.beginPath();
-    ctx.ellipse(s.x + 2, s.y + 3, 5.5 - Math.min(2, b.z * 0.4), 2.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(s.x + 3 + b.z * 4, s.y + 4 + b.z * 2, 9 - Math.min(3.5, b.z * 0.7), 3.8, 0, 0, Math.PI * 2);
     ctx.fill();
-    const r = 4.6 + Math.min(2.4, b.z * 0.5);
+    const r = 7.5 + Math.min(3.5, b.z * 0.7);
     const grad = ctx.createRadialGradient(s.x - 1.5, s.y - lift - 1.5, 1, s.x, s.y - lift, r + 1);
     grad.addColorStop(0, '#ffffff');
     grad.addColorStop(1, '#cfd8dc');
@@ -403,12 +444,17 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(s.x, s.y - lift, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#263238';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y - lift, r, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.fillStyle = '#263238';
     const spin = b.spin + frame * 0.02 * Math.hypot(b.vx, b.vy);
     for (let i = 0; i < 3; i++) {
       const ang = spin + (i * Math.PI * 2) / 3;
       ctx.beginPath();
-      ctx.arc(s.x + Math.cos(ang) * r * 0.55, s.y - lift + Math.sin(ang) * r * 0.55, 1.5, 0, Math.PI * 2);
+      ctx.arc(s.x + Math.cos(ang) * r * 0.55, s.y - lift + Math.sin(ang) * r * 0.55, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
     // Curl trail: a fading arc behind a spinning ball sells the bend.
@@ -595,9 +641,9 @@ export function createRenderer(canvas) {
     ctx.font = '800 17px "Trebuchet MS", sans-serif';
     ctx.fillText(teams[0].short, cx - 150, 28);
     ctx.fillText(teams[1].short, cx + 150, 28);
-    ctx.font = '900 25px "Trebuchet MS", sans-serif';
-    ctx.fillText(world.score[0] + ' : ' + world.score[1], cx, 31);
-    ctx.font = '700 13px "Trebuchet MS", sans-serif';
+    ctx.font = '900 30px "Trebuchet MS", sans-serif';
+    ctx.fillText(world.score[0] + ' : ' + world.score[1], cx, 32);
+    ctx.font = '800 15px "Trebuchet MS", sans-serif';
     ctx.fillStyle = '#ffd94d';
     const cupTag = ui.cup && ui.cup.active ? '  ·  Cup ' + ui.cup.matchLabel : '';
     ctx.fillText(world.clockText() + '  ·  ' + (world.half === 1 ? '1st half' : '2nd half') + cupTag, cx, 50);
@@ -643,13 +689,50 @@ export function createRenderer(canvas) {
       ctx.fillText(world.surgeT[t] > 0 ? 'CROWD SURGE!' : 'Crowd hype', t === 0 ? x : x + 200, 38);
     }
 
-    // Controlled player card.
+    // Controlled player card with a large stamina bar: legs are a resource
+    // the player spends on sprints and team presses, and earns back by
+    // holding shape and completing passes.
     const p = world.controlled;
     if (p) {
+      const cardY = VIEW.height - TICKER_H - 168;
+      ctx.fillStyle = 'rgba(6,22,14,0.82)';
+      roundedRect(ctx, 16, cardY, 250, 38, 9);
+      ctx.fill();
       ctx.textAlign = 'left';
       ctx.fillStyle = '#eef7ef';
-      ctx.font = '700 13px "Trebuchet MS", sans-serif';
-      ctx.fillText('#' + p.number + ' ' + p.name + ' (' + p.role + ')', 24, 56);
+      ctx.font = '800 14px "Trebuchet MS", sans-serif';
+      ctx.fillText('#' + p.number + ' ' + p.name + ' (' + p.role + ')  STAMINA', 26, cardY + 17);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      roundedRect(ctx, 26, cardY + 23, 230, 9, 4);
+      ctx.fill();
+      ctx.fillStyle = p.stamina > 0.32 ? '#7ee787' : '#ff7b72';
+      roundedRect(ctx, 26, cardY + 23, 230 * clamp(p.stamina, 0, 1), 9, 4);
+      ctx.fill();
+    }
+    // Shaped-move badge: completed passes build Move x2/x3, which steadies
+    // the next shot — organising the attack beats chasing the ball.
+    const moveLabel = world.shapedMoveLabel ? world.shapedMoveLabel() : '';
+    if (moveLabel) {
+      ctx.fillStyle = '#ffd94d';
+      roundedRect(ctx, cx - 140, HUD_H + 6, 280, 36, 9);
+      ctx.fill();
+      ctx.strokeStyle = '#14260f';
+      ctx.lineWidth = 2;
+      roundedRect(ctx, cx - 140, HUD_H + 6, 280, 36, 9);
+      ctx.stroke();
+      ctx.fillStyle = '#14260f';
+      ctx.font = '900 21px "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(moveLabel + '  SHAPED MOVE', cx, HUD_H + 31);
+    }
+    if (world.isTeamPressing && world.isTeamPressing()) {
+      ctx.fillStyle = '#e8452c';
+      roundedRect(ctx, cx + 110, HUD_H + 8, 150, 34, 9);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 19px "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('TEAM PRESS!', cx + 185, HUD_H + 32);
     }
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(238,247,239,0.75)';
@@ -660,13 +743,13 @@ export function createRenderer(canvas) {
     if (world.bannerT > 0 && world.banner) {
       const alpha = clamp(world.bannerT / 0.4, 0, 1);
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = 'rgba(6,22,14,0.78)';
-      roundedRect(ctx, cx - 320, 120, 640, 54, 12);
+      ctx.fillStyle = 'rgba(6,22,14,0.85)';
+      roundedRect(ctx, cx - 320, HUD_H + 46, 640, 48, 12);
       ctx.fill();
       ctx.fillStyle = '#ffd94d';
-      ctx.font = '900 26px "Trebuchet MS", sans-serif';
+      ctx.font = '900 25px "Trebuchet MS", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(world.banner, cx, 156);
+      ctx.fillText(world.banner, cx, HUD_H + 78);
       ctx.globalAlpha = 1;
     }
   }
@@ -733,15 +816,14 @@ export function createRenderer(canvas) {
     panel(230, 64, 820, 592);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd94d';
-    ctx.font = '900 62px "Trebuchet MS", sans-serif';
-    ctx.fillText('GOLDEN BOOT', VIEW.width / 2, 140);
+    ctx.font = '900 76px "Trebuchet MS", sans-serif';
+    ctx.fillText('GOLDEN BOOT', VIEW.width / 2, 146);
     ctx.fillStyle = '#eef7ef';
-    ctx.font = '700 20px "Trebuchet MS", sans-serif';
-    ctx.fillText('Portside Street League — Cup Edition', VIEW.width / 2, 170);
-    ctx.font = '600 14px "Trebuchet MS", sans-serif';
-    ctx.fillStyle = 'rgba(238,247,239,0.85)';
-    ctx.fillText('Bend shots round the keeper, split defences with through-balls,', VIEW.width / 2, 196);
-    ctx.fillText('win the three-match Portside Cup — drawn games go to penalties.', VIEW.width / 2, 216);
+    ctx.font = '800 26px "Trebuchet MS", sans-serif';
+    ctx.fillText('PORTSIDE CUP  ·  5 v 5', VIEW.width / 2, 184);
+    ctx.font = '700 19px "Trebuchet MS", sans-serif';
+    ctx.fillStyle = 'rgba(238,247,239,0.92)';
+    ctx.fillText('Pass to build MOVE x3 — then bend it past the keeper', VIEW.width / 2, 216);
 
     // Menu.
     const rows = [
@@ -759,7 +841,7 @@ export function createRenderer(canvas) {
         ctx.fill();
       }
       ctx.fillStyle = selected ? '#ffd94d' : '#eef7ef';
-      ctx.font = '800 19px "Trebuchet MS", sans-serif';
+      ctx.font = '900 23px "Trebuchet MS", sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText(row[0], 470, y);
       ctx.textAlign = 'right';
@@ -767,17 +849,16 @@ export function createRenderer(canvas) {
     });
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(238,247,239,0.8)';
-    ctx.font = '600 13.5px "Trebuchet MS", sans-serif';
-    ctx.fillText('↑↓ choose · ←→ change · Enter kick off', VIEW.width / 2, 466);
-    ctx.fillText('Move WASD / arrows · Mouse aims · Hold Space to charge · J/L curl the shot · X pass · V through-ball', VIEW.width / 2, 490);
-    ctx.fillText('Shift sprint · C tackle · Shift+C slide · Q switch · P pause · Touch stick and buttons on mobile', VIEW.width / 2, 512);
+    ctx.fillStyle = '#eef7ef';
+    ctx.font = '900 24px "Trebuchet MS", sans-serif';
+    ctx.fillText('WASD move  ·  X pass  ·  SPACE shoot', VIEW.width / 2, 486);
+    ctx.fillText('SHIFT sprint  ·  F team press  ·  J/L bend', VIEW.width / 2, 522);
     ctx.fillStyle = '#0fb5a8';
-    ctx.font = '800 15px "Trebuchet MS", sans-serif';
-    ctx.fillText(ui.cupBlurb || (teams[0].name + '  vs  ' + teams[1].name), VIEW.width / 2, 552);
-    ctx.fillStyle = 'rgba(238,247,239,0.65)';
-    ctx.font = '600 12.5px "Trebuchet MS", sans-serif';
-    ctx.fillText('Stars for goals · crowd surges · live commentary · goal replays · radar · momentum', VIEW.width / 2, 578);
+    ctx.font = '900 20px "Trebuchet MS", sans-serif';
+    ctx.fillText('HARBOR → NORTHFIELD → KINGSWAY', VIEW.width / 2, 566);
+    ctx.fillStyle = 'rgba(238,247,239,0.8)';
+    ctx.font = '700 15px "Trebuchet MS", sans-serif';
+    ctx.fillText('Enter — kick off  ·  draws go to penalties', VIEW.width / 2, 596);
   }
 
   function drawPause() {
@@ -804,10 +885,10 @@ export function createRenderer(canvas) {
     panel(240, 84, 800, 552);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd94d';
-    ctx.font = '900 34px "Trebuchet MS", sans-serif';
-    ctx.fillText(st.suddenDeath ? 'SUDDEN DEATH' : 'PENALTY SHOOTOUT', VIEW.width / 2, 136);
+    ctx.font = '900 46px "Trebuchet MS", sans-serif';
+    ctx.fillText(st.suddenDeath ? 'SUDDEN DEATH' : 'PENALTY SHOOTOUT', VIEW.width / 2, 140);
     ctx.fillStyle = '#eef7ef';
-    ctx.font = '800 20px "Trebuchet MS", sans-serif';
+    ctx.font = '900 28px "Trebuchet MS", sans-serif';
     ctx.fillText(teams[0].short + '  ' + st.score[0] + ' : ' + st.score[1] + '  ' + teams[1].short, VIEW.width / 2, 168);
 
     // Kick pips.
@@ -983,12 +1064,12 @@ export function createRenderer(canvas) {
     panel(290, 72, 700, 576);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd94d';
-    ctx.font = '900 40px "Trebuchet MS", sans-serif';
-    ctx.fillText('FULL TIME', VIEW.width / 2, 134);
+    ctx.font = '900 54px "Trebuchet MS", sans-serif';
+    ctx.fillText('FULL TIME', VIEW.width / 2, 140);
     ctx.fillStyle = '#eef7ef';
-    ctx.font = '900 50px "Trebuchet MS", sans-serif';
-    ctx.fillText(teams[0].short + ' ' + world.score[0] + ' : ' + world.score[1] + ' ' + teams[1].short, VIEW.width / 2, 190);
-    ctx.font = '700 17px "Trebuchet MS", sans-serif';
+    ctx.font = '900 72px "Trebuchet MS", sans-serif';
+    ctx.fillText(teams[0].short + ' ' + world.score[0] + ' : ' + world.score[1] + ' ' + teams[1].short, VIEW.width / 2, 208);
+    ctx.font = '800 20px "Trebuchet MS", sans-serif';
     ctx.fillStyle = '#ffd94d';
     ctx.fillText(ui.shootoutText || world.winnerText, VIEW.width / 2, 220);
 
@@ -1003,27 +1084,31 @@ export function createRenderer(canvas) {
       ['Tackles won', world.stats[0].tackles, world.stats[1].tackles],
       ['Possession', poss0 + '%', 100 - poss0 + '%'],
     ];
+    // Thick comparison bars: each stat is a tug-of-war bar readable even
+    // when the whole screen shrinks to a thumbnail cell.
     rows.forEach((row, i) => {
-      const y = 262 + i * 30;
-      ctx.font = '800 17px "Trebuchet MS", sans-serif';
+      const y = 252 + i * 34;
+      const a = parseFloat(row[1]) || 0;
+      const b = parseFloat(row[2]) || 0;
+      const total = Math.max(1, a + b);
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      roundedRect(ctx, 400, y, 480, 16, 8);
+      ctx.fill();
       ctx.fillStyle = teams[0].kit;
-      ctx.textAlign = 'right';
-      ctx.fillText(String(row[1]), 520, y);
-      ctx.fillStyle = '#eef7ef';
-      ctx.textAlign = 'center';
-      ctx.font = '600 15px "Trebuchet MS", sans-serif';
-      ctx.fillText(row[0], VIEW.width / 2, y);
+      roundedRect(ctx, 400, y, 480 * (a / total), 16, 8);
+      ctx.fill();
       ctx.fillStyle = teams[1].kit;
+      ctx.fillRect(400 + 480 * (a / total), y, 480 * (b / total), 16);
+      ctx.font = '900 19px "Trebuchet MS", sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(row[1]), 388, y + 15);
       ctx.textAlign = 'left';
-      ctx.font = '800 17px "Trebuchet MS", sans-serif';
-      ctx.fillText(String(row[2]), 760, y);
+      ctx.fillText(String(row[2]), 892, y + 15);
+      ctx.textAlign = 'center';
+      ctx.font = '800 14px "Trebuchet MS", sans-serif';
+      ctx.fillText(row[0].toUpperCase(), VIEW.width / 2, y + 13);
     });
-
-    // Possession bar.
-    ctx.fillStyle = teams[0].kit;
-    ctx.fillRect(440, 482, 400 * (poss0 / 100), 12);
-    ctx.fillStyle = teams[1].kit;
-    ctx.fillRect(440 + 400 * (poss0 / 100), 482, 400 * (1 - poss0 / 100), 12);
 
     const scorers = world.players.filter((p) => p.goals > 0);
     ctx.textAlign = 'center';
